@@ -41,7 +41,8 @@ function segmentOK(a,b,pred=walk){const n=Math.max(1,Math.ceil(D(a,b)/3));for(le
 const sideRoom=s=>nearestWalk(s===1?P(1100,500):P(267,500),EDGE+10);
 function roomFoot(s){return raidSide==='left'?(s===1?P(1222,603):P(164,573)):(s===-1?P(144,603):P(1184,573))}
 
-const firstEggs={left:[P(1011,391),P(1058,494),P(1088,494),P(1063,521),P(1102,525),P(1098,550),P(1149,535)],right:[P(370,406),P(345,418),P(298,480),P(328,491),P(282,511),P(315,517),P(253,550),P(281,560)]};
+// Fixed room-1 egg locations, following the numbered screenshot clusters.
+const firstEggs={left:[P(1011,391),P(1065,496),P(1095,496),P(1070,523),P(1108,527),P(1105,552),P(1156,537)],right:[P(370,406),P(345,418),P(288,470),P(317,481),P(272,502),P(304,508),P(243,539),P(272,549)]};
 const secondEggs={left:[P(229,488),P(283,470),P(301,512),P(265,538)],right:[P(1088,463),P(1129,503),P(1084,525)]};
 const clusterCount=()=>raidSide==='left'?1:2;
 const pullSpot=n=>nearestWalk(raidSide==='left'?(n===1?P(1000,400):P(1090,517)):(n===1?P(355,421):P(285,520)),EDGE+10);
@@ -104,7 +105,7 @@ function log(s){logLines.unshift('+'+t.toFixed(1)+'s · '+s);logLines=logLines.s
 function init(){
  t=0;stageAt=0;uiAt=0;deliveryField=null;deliveryFieldAt=-Infinity;deliveryKey='';stage='idle';pullPhase='approach1';holdAt=null;addRoute=null;spawnAt=Infinity;secondShieldsAt=null;bigStarted=false;smallShieldBreak=null;pickupWaveAt=null;running=false;paused=false;target=null;clickedEgg=null;keys.clear();hazards=[];telegraphs=[];tethers=[];mitigationZone=null;firstBreak=null;groupBreak=null;dotUntil=0;broken=0;secondAssigned=false;secondUserRequired=false;secondAssignedEgg=null;visitedSecond=false;largeReadyAt=null;largePickupTimes=[];largeDropTimes=[];remoteBigPickup=null;remoteBigDrop=null;logLines=[];$('log').textContent='';
  players=Array.from({length:10},(_,i)=>({...nearestWalk(mirror(P(712+(i%5)*27,300+Math.floor(i/5)*28),firstSign),EDGE+4),i,carry:null,intent:null,takenSecond:false,visitSecond:false,sourceSign:0,goal:null,path:[],replan:0,job:null,tether:null}));
- eggs=[];for(let i=0;i<smallCount;i++)eggs.push({...eggPosition(firstEggs[raidSide][i],EGG_R),cluster:i<clusterCount()?1:2,id:'a'+i,kind:'small1',n:number(i+2),owner:i+2,shield:1,state:'ground'});
+ eggs=[];for(let i=0;i<smallCount;i++)eggs.push({...copy(firstEggs[raidSide][i]),cluster:i<clusterCount()?1:2,id:'a'+i,kind:'small1',n:number(i+2),owner:i+2,shield:1,state:'ground'});
  for(let i=0;i<secondCount;i++)eggs.push({...eggPosition(secondEggs[raidSide][i],EGG_R),id:'b'+i,kind:'small2',n:i+1,owner:null,reserved:null,shield:1,state:'ground'});
  eggs.push({...eggPosition(roomFoot(firstSign),25),id:'far',kind:'big',n:number(0),owner:0,shield:1,state:'ground'});eggs.push({...eggPosition(roomFoot(-firstSign),25),id:'close',kind:'big',n:number(1),owner:1,shield:1,state:'ground'});
  prepareEggPlans();add={...pullStart(),hp:1,engaged:false,finishAt:null,finishHP:null,deadAt:null,goal:null,path:[],replan:0};say('Ready to begin','Select a side, assignment and training mode. You can also click an assigned egg on the map.');update();
