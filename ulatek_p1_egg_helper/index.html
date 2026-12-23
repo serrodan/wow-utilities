@@ -56,16 +56,57 @@ function clearPath(a,b,obstacles){return obstacles.every(p=>segDist(p,a,b)>=SAFE
 function route(a,b,obstacles){if(clearPath(a,b,obstacles))return [clone(b)];const nodes=[clone(a),clone(b)];for(const o of obstacles)for(let k=0;k<16;k++){const t=k*Math.PI/8,p={x:o.x+44*Math.cos(t),y:o.y+44*Math.sin(t)};if(inside(p,R+4)&&obstacles.every(q=>distance(p,q)>=SAFE+2))nodes.push(p);}
  const ds=Array(nodes.length).fill(Infinity),prev=Array(nodes.length).fill(-1),used=Array(nodes.length).fill(false);ds[0]=0;
  for(let it=0;it<nodes.length;it++){let u=-1;for(let j=0;j<nodes.length;j++)if(!used[j]&&(u===-1||ds[j]<ds[u]))u=j;if(u===-1||ds[u]===Infinity)break;if(u===1){let path=[];while(u!==0){path.unshift(nodes[u]);u=prev[u];}return path;}used[u]=true;for(let j=1;j<nodes.length;j++){if(used[j])continue;let cost=ds[u]+distance(nodes[u],nodes[j]);if(cost<ds[j]&&clearPath(nodes[u],nodes[j],obstacles)){ds[j]=cost;prev[j]=u;}}}return null;}
-function assign(raw){let rest=raw.map(clone),result=[];const take=fn=>{let i=0;for(let j=1;j<rest.length;j++)if(fn(rest[j])<fn(rest[i]))i=j;return rest.splice(i,1)[0];};
- result[0]=take(p=>distance(p,BOSS));result[1]=take(p=>distance(p,BOSS));result[2]=take(p=>p.x);result[5]=take(p=>-p.x);result[7]=take(p=>-distance(p,BOSS));result[3]=take(p=>p.x);result[4]=take(p=>-p.x);result[6]=rest[0];return result;}
+function assign(raw){
+ const rest=raw.map(clone),result=[];
+ const take=fn=>{let i=0;for(let j=1;j<rest.length;j++)if(fn(rest[j])<fn(rest[i]))i=j;return rest.splice(i,1)[0];};
+ // Melee get the two closest eggs to the boss, before considering any ranged role.
+ result[0]=take(p=>distance(p,BOSS));result[1]=take(p=>distance(p,BOSS));
+ // Reserve the extreme left/right eggs for the mages, then the two deepest remaining eggs.
+ result[2]=take(p=>p.x);result[5]=take(p=>-p.x);
+ result[7]=take(p=>-p.y);result[6]=take(p=>-p.y);
+ result[3]=take(p=>p.x);result[4]=rest[0];
+ return result;
+}
+function clearAssignments(e){
+ const [m1,m2,ml,il,ir,mr,ri,ro]=e;
+ return m1.y<=250&&m2.y<=305&&
+   ml.x<=CX-140&&mr.x>=CX+140&&ml.y>=235&&ml.y<=550&&mr.y>=235&&mr.y<=550&&
+   il.x>=CX-190&&il.x<=CX-35&&ir.x>=CX+35&&ir.x<=CX+190&&
+   il.x-ml.x>=35&&mr.x-ir.x>=35&&
+   il.y>=305&&il.y<=490&&ir.y>=305&&ir.y<=490&&
+   Math.min(il.y,ir.y)-m2.y>=35&&
+   Math.abs(ri.x-CX)<=155&&Math.abs(ro.x-CX)<=155&&ri.y>=480&&ro.y>=565&&
+   ri.y-Math.max(il.y,ir.y)>=35&&ro.y-ri.y>=45&&
+   distance(ro,BOSS)>=distance(ri,BOSS);
+}
 function createPlan(eggs){let positions=eggs.map(clone),remaining=new Set(roles.map((_,i)=>i)),plan=[];while(remaining.size){let chosen=null;for(const i of remaining){const goal=point(roles[i].f),obstacles=positions.filter((_,j)=>j!==i);if(obstacles.some(p=>distance(p,goal)<SAFE))continue;const path=route(positions[i],goal,obstacles);if(path){const len=path.reduce((v,p,k)=>v+distance(k===0?positions[i]:path[k-1],p),0);if(!chosen||len<chosen.len)chosen={i,path,len};}}if(!chosen)return null;plan.push(chosen);positions[chosen.i]=point(roles[chosen.i].f);remaining.delete(chosen.i);}return plan;}
-function generateEggs(){for(let trial=0;trial<4000;trial++){let raw=[];for(let tries=0;tries<300&&raw.length<8;tries++){let p={x:100+Math.random()*610,y:120+Math.random()*560};if(inside(p,35)&&raw.every(q=>distance(p,q)>75))raw.push(p);}if(raw.length!==8)continue;const e=assign(raw);
- // Reject obviously ambiguous regional assignments, while sampling continuously across the platform.
- if(e[0].y>260||e[1].y>345||e[2].x>300||e[5].x<510||e[7].y<490||e[3].x>410||e[4].x<400||e[6].y<370)continue;
- if(e.some((p,i)=>roles.some((r,j)=>j!==i&&distance(p,point(r.f))<SAFE+2)))continue;
- const plan=createPlan(e);if(plan)return {eggs:e,plan};}
- // Region-sampled fallback (also random), still checked by the same global assignment and collision routing.
- for(let t=0;t<1000;t++){const raw=roles.map(r=>clampToArena({x:r.a[0]+(Math.random()-.5)*65,y:r.a[1]+(Math.random()-.5)*65},38));if(raw.some((p,i)=>raw.some((q,j)=>j>i&&distance(p,q)<65)))continue;const e=assign(raw),plan=createPlan(e);if(plan)return {eggs:e,plan};}throw Error('Could not generate separated egg assignments.');}
+function generateEggs(){
+ const accept=raw=>{
+   if(raw.length!==8||raw.some((p,i)=>!inside(p,35)||raw.some((q,j)=>j>i&&distance(p,q)<75)))return null;
+   const e=assign(raw);
+   if(!clearAssignments(e))return null;
+   if(e.some((p,i)=>roles.some((r,j)=>j!==i&&distance(p,point(r.f))<SAFE+2)))return null;
+   const plan=createPlan(e);return plan?{eggs:e,plan}:null;
+ };
+ // Sample broad, overlapping regions rather than fixed coordinates. Assign by actual
+ // geometry and only keep layouts where all eight roles are clearly distinguishable.
+ const regions=[
+   [CX-125,CX+125,110,228], [CX-145,CX+145,208,302],
+   [105,260,245,535], [CX-180,CX-46,310,455],
+   [CX+46,CX+180,310,455], [550,705,245,535],
+   [CX-135,CX+135,490,565], [CX-135,CX+135,580,665]
+ ];
+ for(let trial=0;trial<5000;trial++){
+   const raw=regions.map(([x0,x1,y0,y1])=>({x:x0+Math.random()*(x1-x0),y:y0+Math.random()*(y1-y0)}));
+   const accepted=accept(raw);if(accepted)return accepted;
+ }
+ // Generate a fresh random variation of the reference formation if broad sampling is unlucky.
+ for(let trial=0;trial<1000;trial++){
+   const raw=roles.map(r=>clampToArena({x:r.a[0]+(Math.random()-.5)*54,y:r.a[1]+(Math.random()-.5)*54},38));
+   const accepted=accept(raw);if(accepted)return accepted;
+ }
+ throw Error('Could not generate separated egg assignments.');
+}
 let mode='guided',selected=-1,phase='assignment',eggs=[],plan=[],players=[],wrong=0,cleared=0,successes=0,first=1,waveIndex=0,waveTime=0,formationTime=0,planStep=0,pathStep=0,paused=false,hints=false,wrongMark=null,wrongTime=0,keys=new Set(),target=null,blinkUsed=false,trail=null,failedReason='',time=0;
 const TA=2.1,ACTIVE=4.9,SPIRIT_SPEED=172,SPIRIT_LIFE=5.25,COOLDOWN=.8,START=-55,END=790,SLOPE=.38,OVER=110,STEP=TA+ACTIVE+COOLDOWN,DT=.15;
 const BOSS_END=STEP+TA+ACTIVE,SLAM_RIGHT=BOSS_END+4,SLAM_LEFT=SLAM_RIGHT+2.2,SLAM_RADIUS=69;
@@ -117,24 +158,45 @@ const side=()=>waveIndex===0?first:-first;const sideName=s=>s===1?'RIGHT':'LEFT'
 const waveBase=()=>START+(END-START)*Math.max(0,Math.min(1,(waveTime-TA)/ACTIVE));
 const frontY=x=>waveBase()+SLOPE*(x-CX)*side();
 function bossLine(t){const ix=t<STEP?0:1,wt=t-ix*STEP,s=ix===0?first:-first;if(wt<TA||wt>TA+ACTIVE)return null;const y=START+(END-START)*(wt-TA)/ACTIVE, x1=CX-s*OVER,x2=s===1?W:0;return {a:{x:x1,y:y+SLOPE*(x1-CX)*s},b:{x:x2,y:y+SLOPE*(x2-CX)*s},radius:11,name:sideName(s).toLowerCase()+' boss wave',boss:true};}
+// Five waves fan out simultaneously, with a random direction per spirit.
+const SPIRIT_RAYS=5,SPIRIT_CONE=80*Math.PI/180,SPIRIT_HEADING_RANGE=110*Math.PI/180;
+// Intersect a ray with the actual playable polygon. The returned range is the
+// distance along the ray at which a projectile centre is visibly on the floor.
+function rayFloorRange(wave,margin=12){
+ let lo=0,hi=wave.speed*SPIRIT_LIFE;
+ for(let i=0;i<polygon.length;i++){
+   const a=polygon[i],b=polygon[(i+1)%polygon.length],dx=b.x-a.x,dy=b.y-a.y,l=Math.hypot(dx,dy);
+   const offset=(dx*(wave.p.y-a.y)-dy*(wave.p.x-a.x))/l-margin;
+   const rate=(dx*wave.uy-dy*wave.ux)/l;
+   if(Math.abs(rate)<1e-9){if(offset<0)return null;}
+   else if(rate>0)lo=Math.max(lo,-offset/rate);
+   else hi=Math.min(hi,-offset/rate);
+   if(hi<=lo)return null;
+ }
+ return {lo,hi};
+}
 function createSpirits(){
  if(!spiritEnabled)return [];
  const waves=[];
  for(const [i,spawn] of spiritDefs().entries()){
-   const p=clone(spawn),base=Math.atan2(CENTER.y-p.y,CX-p.x),angles=[];
-   for(let k=0;k<3;k++){
-     let candidate=null;
-     for(let attempt=0;attempt<250;attempt++){
-       const angle=base+(Math.random()-.5)*Math.PI*.56;
-       if(angles.some(a=>Math.abs(a-angle)<=.20))continue;
-       const wave={i:i*3+k,source:i,ray:k+1,group:spawn.group,p:clone(p),ux:Math.cos(angle),uy:Math.sin(angle),launch:spiritLaunch(spawn.group),speed:SPIRIT_SPEED,half:21};
-       // A training round should permit all assigned carriers to occupy each slam circle at impact.
-       if(deliveryPlan.some(d=>[-.30,-.15,0,.12].some(offset=>{const h=spiritLine(d.time+offset,wave);return h&&hitHazard(d.goal,h,9);})))continue;
-       candidate={angle,wave};break;
-     }
-     if(!candidate)return null;
-     angles.push(candidate.angle);waves.push(candidate.wave);
+   const p=clone(spawn),base=Math.atan2(CENTER.y-p.y,CX-p.x);
+   let fan=null;
+   for(let attempt=0;attempt<1000;attempt++){
+     const heading=base+(Math.random()-.5)*SPIRIT_HEADING_RANGE;
+     const candidate=Array.from({length:SPIRIT_RAYS},(_,k)=>{
+       const angle=heading+(k/(SPIRIT_RAYS-1)-.5)*SPIRIT_CONE;
+       return {i:i*SPIRIT_RAYS+k,source:i,ray:k+1,group:spawn.group,p:clone(p),ux:Math.cos(angle),uy:Math.sin(angle),launch:spiritLaunch(spawn.group),speed:SPIRIT_SPEED,half:21};
+     });
+     // All five centres must be on the playable floor at the same time for
+     // at least 75 pixels of travel after the five projectiles have spread apart.
+     const ranges=candidate.map(ray=>rayFloorRange(ray));
+     if(ranges.some(r=>!r)||Math.min(...ranges.map(r=>r.hi))-Math.max(145,...ranges.map(r=>r.lo))<75)continue;
+     // Reject the entire fan, not individual rays, to preserve its shape.
+     if(candidate.some(wave=>deliveryPlan.some(d=>[-.30,-.15,0,.12].some(offset=>{const h=spiritLine(d.time+offset,wave);return h&&hitHazard(d.goal,h,9);}))))continue;
+     fan=candidate;break;
    }
+   if(!fan)return null;
+   waves.push(...fan);
  }
  return waves;
 }
@@ -174,7 +236,7 @@ function automaticPositions(t){const k=Math.min(paths[0].length-2,Math.floor(t/D
 
 function status(title,detail,kind=''){$('status').textContent=title;$('status').className='status '+kind;$('detail').textContent=detail;}
 function updateUI(){const stageTitles={assignment:'Choose an assignment',pickup:'Identify your egg',formation:'Centralising carriers',ready:'Prepare for the waves',waves:'Dodge the waves',success:'Round complete',failed:'Egg lost'};$('stage').textContent=phase==='waves'&&deliveryActive()?'Deliver eggs to the tentacle':stageTitles[phase];$('direction').textContent=phase==='waves'?(deliveryActive()?slamHud():(waveTime<TA?'Incoming: ':'Wave: ')+sideName(side())+' · '+(waveIndex+1)+'/2'):'Facing boss · room rotated';
- $('diveArrow').textContent=dive===-1?'←':dive===1?'→':'↑';$('diveLabel').textContent=dive===-1?'BOSS DIVED LEFT':dive===1?'BOSS DIVED RIGHT':'BOSS AT ORIGINAL TOP';$('orient').textContent=spiritEnabled?'3 waves per spirit · final pair before first slam':'Boss only';const ix={assignment:0,pickup:1,formation:2,ready:3,waves:deliveryActive()?4:3,success:5,failed:deliveryActive()?4:3}[phase];[...$('steps').children].forEach((e,i)=>e.className=i<ix?'done':i===ix?'current':'');$('wrong').textContent=wrong;$('waveStat').textContent=cleared+'/2';$('delivered').textContent=delivered+'/8';$('successes').textContent=successes;$('pause').disabled=!['formation','ready','waves'].includes(phase);$('pause').textContent=paused?'Resume':'Pause';$('retry').disabled=!['waves','success','failed'].includes(phase);$('hint').disabled=phase!=='pickup';$('hint').textContent=hints?'Hide egg assignments':'Show egg assignments';$('blink').disabled=!(mode==='manual'&&phase==='waves'&&selected>=0&&roles[selected].type==='mage'&&players[selected]?.carrying!==false&&!blinkUsed&&!paused);$('blink').textContent=blinkUsed?'Blink used this wave':'Blink · Space';$('overlay').classList.toggle('show',phase==='failed');$('overlayText').textContent=failedReason;$('guided').classList.toggle('active',mode==='guided');$('manual').classList.toggle('active',mode==='manual');$('modeDesc').textContent=mode==='guided'?'Choose the egg; watch the carriers survive waves and remove their eggs at the slams.':'Choose the egg, dodge waves, then enter a slam circle; the other carriers move automatically.';
+ $('diveArrow').textContent=dive===-1?'←':dive===1?'→':'↑';$('diveLabel').textContent=dive===-1?'BOSS DIVED LEFT':dive===1?'BOSS DIVED RIGHT':'BOSS AT ORIGINAL TOP';$('orient').textContent=spiritEnabled?'5 waves per spirit · random cone direction · final pair before first slam':'Boss only';const ix={assignment:0,pickup:1,formation:2,ready:3,waves:deliveryActive()?4:3,success:5,failed:deliveryActive()?4:3}[phase];[...$('steps').children].forEach((e,i)=>e.className=i<ix?'done':i===ix?'current':'');$('wrong').textContent=wrong;$('waveStat').textContent=cleared+'/2';$('delivered').textContent=delivered+'/8';$('successes').textContent=successes;$('pause').disabled=!['formation','ready','waves'].includes(phase);$('pause').textContent=paused?'Resume':'Pause';$('retry').disabled=!['waves','success','failed'].includes(phase);$('hint').disabled=phase!=='pickup';$('hint').textContent=hints?'Hide egg assignments':'Show egg assignments';$('blink').disabled=!(mode==='manual'&&phase==='waves'&&selected>=0&&roles[selected].type==='mage'&&players[selected]?.carrying!==false&&!blinkUsed&&!paused);$('blink').textContent=blinkUsed?'Blink used this wave':'Blink · Space';$('overlay').classList.toggle('show',phase==='failed');$('overlayText').textContent=failedReason;$('guided').classList.toggle('active',mode==='guided');$('manual').classList.toggle('active',mode==='manual');$('modeDesc').textContent=mode==='guided'?'Choose the egg; watch the carriers survive waves and remove their eggs at the slams.':'Choose the egg, dodge waves, then enter a slam circle; the other carriers move automatically.';
  const canAssign=['assignment','pickup'].includes(phase);for(const [id,value] of [['soakRight','RIGHT'],['soakLeft','LEFT']]){const b=$(id);b.classList.toggle('active',soakChoice===value);b.disabled=!canAssign;b.setAttribute('aria-pressed',String(soakChoice===value));}
  $('soakNote').textContent=soakChoice?'Your assigned soak: '+soakChoice+(soakChoice==='RIGHT'?' · first slam (fallback: LEFT if unsafe)':' · second slam'):'Select your assigned slam before practising.';
  $('soakRoster').textContent=selected>=0&&soakChoice?assignedGroups().map((ids,i)=>(i===0?'RIGHT (6): ':'LEFT (2): ')+ids.map(j=>roles[j].name+(j===selected?' (you)':'')).join(', ')).join('\n'):'';
@@ -208,7 +270,7 @@ function step(dt){if(paused)return;time+=dt;if(wrongTime>0){wrongTime-=dt;if(wro
  if(phase!=='waves')return;const previous=roundTime;roundTime=Math.min(roundTime+dt,roundDuration());const ix=roundTime<STEP?0:1;if(ix!==waveIndex){cleared=1;waveIndex=ix;startWave();}waveTime=roundTime-waveIndex*STEP;automaticPositions(roundTime);if(mode==='manual'&&players[selected].carrying!==false)manualMove(players[selected],dt);
  if(checkCollisions()||checkWave())return;
  if(previous<BOSS_END&&roundTime>=BOSS_END){cleared=2;const d=deliveryFor(selected);status('Run to the '+(tailSide()===1?'RIGHT':'LEFT')+' tentacle',mode==='manual'?'Your assigned soak: '+d.zone.name+' (facing the tentacle). Dodge incoming spirits. If RIGHT becomes unsafe, fall back to LEFT.':'Watch six carriers enter RIGHT first and two enter LEFT second while avoiding the remaining spirits.','good');updateUI();}
- for(let g=1;g<=3;g++){const at=spiritLaunch(g);if(spiritEnabled&&previous<at&&roundTime>=at)status('Spirit pair '+g+' firing',g===3?'Six more spirit waves! Keep dodging until the tentacle slam removes your egg.':'Dodge the three separate waves from each spirit as well as the green boss wave.');}
+ for(let g=1;g<=3;g++){const at=spiritLaunch(g);if(spiritEnabled&&previous<at&&roundTime>=at)status('Spirit pair '+g+' firing',g===3?'Ten more spirit waves! Keep dodging until the tentacle slam removes your egg.':'Each spirit fires five evenly spaced waves in a random cone. Dodge them as well as the green boss wave.');}
  if(!slamsDone[0]&&roundTime>=SLAM_RIGHT)resolveSlam(0);
  if(phase!=='waves')return;
  if(!slamsDone[1]&&roundTime>=SLAM_LEFT)resolveSlam(1);
@@ -267,8 +329,12 @@ function draw(){ctx.clearRect(0,0,W,H);ctx.fillStyle='#334d20';ctx.fillRect(0,0,
  if(['formation','ready','waves','success','failed'].includes(phase)){ctx.save();ctx.beginPath();polygon.map(world).forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.clip();
  if(phase==='formation'||phase==='ready'){line(world({x:CX,y:145}),world({x:CX,y:620}),'#fff0c282',2,[5,8]);roles.forEach(r=>{const p=world(point(r.f));circle(p.x,p.y,17,'#ccefc01a','#d9f7c97a',1.5);});}
  if(phase==='waves'||phase==='failed'||phase==='success'){const s=side();if(deliveryActive())drawSlams();if(waveTime<TA){ctx.save();ctx.fillStyle='#75ff552e';const edge=CX-s*OVER;ctx.fillRect(s===1?edge:0,65,s===1?W-edge:edge,700);line({x:edge,y:80},{x:edge,y:720},'#b1ff95a0',2,[7,7]);ctx.restore();}
- for(const h of (phase==='success'?[]:hazards(roundTime))){const a=world(h.a),b=world(h.b);line(a,b,h.boss?'#6aff4d2b':'#2deec62b',h.boss?42:22);line(a,b,h.boss?'#6aff5d98':'#2deec6a0',h.boss?22:14);line(a,b,h.boss?'#c9ffad':'#b7fff3',h.boss?4:3);}
+ const activeHazards=phase==='success'?[]:hazards(roundTime);
+ for(const h of activeHazards.filter(h=>h.boss)){const a=world(h.a),b=world(h.b);line(a,b,'#6aff4d2b',42);line(a,b,'#6aff5d98',22);line(a,b,'#c9ffad',4);}
+ ctx.restore(); // Spirit projectiles are visible even as they fly in from the pool.
+ for(const h of activeHazards.filter(h=>h.spirit)){const a=world(h.a),b=world(h.b);line(a,b,'#2deec62b',22);line(a,b,'#2deec6a0',14);line(a,b,'#b7fff3',3);}
  for(const sp of spirits){if(roundTime>=sp.launch-.7&&roundTime<sp.launch){const a=world(sp.p),b=world({x:sp.p.x+sp.ux*135,y:sp.p.y+sp.uy*135});line(a,b,'#b4fff3b0',3,[6,5]);const dx=b.x-a.x,dy=b.y-a.y,l=Math.hypot(dx,dy);line(b,{x:b.x-dx/l*13-dy/l*7,y:b.y-dy/l*13+dx/l*7},'#cafff6',3);line(b,{x:b.x-dx/l*13+dy/l*7,y:b.y-dy/l*13-dx/l*7},'#cafff6',3);}}
+  ctx.save();clipArena();
  }
  if(target&&mode==='manual'&&phase==='waves'){const q=world(target);circle(q.x,q.y,8,'#ffe5a133','#ffe4a1',1.5);}if(trail){const a=world(trail.from),b=world(trail.to);line(a,b,'rgba(220,176,255,'+Math.min(1,trail.life*1.7)+')',8);circle(a.x,a.y,18,'#ceb1ff35','#f4dcff',1);}ctx.restore();players.forEach((p,i)=>drawNode(world(p),i,false,p.carrying!==false));if(phase==='waves'&&waveTime<TA)pill(sideName(side())+' BOSS WAVE IN '+Math.ceil(TA-waveTime)+'s',405,711,'#d0ffc2','#20351eef',14);else if(phase==='waves'&&deliveryActive())pill(slamHud().toUpperCase()+' · '+delivered+'/8 EGGS REMOVED',405,711,'#d0ffc2','#20351eef',14);else if(phase==='waves')pill('BOSS WAVE '+(waveIndex+1)+' / 2',405,711,'#d0ffc2','#20351eef',14);else if(phase==='success')pill('✓ ALL 8 EGGS REMOVED',405,711,'#b8ffcd','#153323ee',15);if(paused)pill('PAUSED',405,711,'#ffe9ad','#2d2918ef',15);}}
 
